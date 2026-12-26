@@ -85,44 +85,121 @@ class DeepLinkService {
     return null;
   }
 
+  /// Extract a web-to-app partner auto-login handover code from:
+  /// - turfbooking://onboard?handover=ABCDEF...
+  /// - https://turf.infoleena.com/partner/download-app?handover=ABCDEF...
+  /// - Clipboard token: TURFBOOKING_AUTH:ABCDEF...
+  static String? extractHandoverCodeFromUri(Uri? uri) {
+    if (uri == null) return null;
+    final code = uri.queryParameters['handover'];
+    if (code != null && RegExp(r'^[A-Za-z0-9]{12,64}$').hasMatch(code.trim())) {
+      return code.trim();
+    }
+    if (uri.scheme.toLowerCase() == 'turfbooking' &&
+        uri.host.toLowerCase() == 'auth' &&
+        uri.pathSegments.isNotEmpty) {
+      final seg = uri.pathSegments.first.trim();
+      if (RegExp(r'^[A-Za-z0-9]{12,64}$').hasMatch(seg)) {
+        return seg;
+      }
+    }
+    return null;
+  }
+
+  static bool isPartnerOnboardUri(Uri? uri) {
+    if (uri == null) return false;
+    if (uri.scheme.toLowerCase() == 'turfbooking' && uri.host.toLowerCase() == 'onboard') {
+      return true;
+    }
+    return uri.pathSegments.any((s) => s.toLowerCase() == 'onboard-turf');
+  }
+
+  static String? extractHandoverCodeFromRawString(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final m = RegExp(r'^TURFBOOKING_AUTH:([A-Za-z0-9]{12,64})$', caseSensitive: false).firstMatch(raw.trim());
+    return m?.group(1);
+  }
+
+  static Future<Map<String, dynamic>?> exchangeHandoverCode(String code) async {
+    try {
+      final response = await ApiClient.post(
+        Uri.parse('${ApiClient.baseUrl}/auth/exchange-handover'),
+        headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+        body: jsonEncode({'code': code}),
+      );
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        if (data is Map<String, dynamic> && data['access_token'] != null) {
+          return data;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   /// Start listening to incoming App Links / Universal Links and check first-launch deferred tokens.
   static Future<void> initialize({
     required Future<void> Function(String code) onTurfCodeDetected,
+    Future<void> Function(Map<String, dynamic> authPayload)? onAuthHandoverDetected,
+    VoidCallback? onOpenOnboardingDetected,
   }) async {
     final prefs = await SharedPreferences.getInstance();
+
+    Future<bool> handleIncomingUri(Uri? uri) async {
+      if (uri == null) return false;
+      final handover = extractHandoverCodeFromUri(uri);
+      if (handover != null && onAuthHandoverDetected != null) {
+        final payload = await exchangeHandoverCode(handover);
+        if (payload != null) {
+          await onAuthHandoverDetected(payload);
+          return true;
+        }
+      }
+      if (isPartnerOnboardUri(uri) && onOpenOnboardingDetected != null) {
+        onOpenOnboardingDetected();
+        return true;
+      }
+      final code = extractTurfCodeFromUri(uri);
+      if (code != null) {
+        await prefs.setString(pendingQrKey, code);
+        await onTurfCodeDetected(code);
+        return true;
+      }
+      return false;
+    }
 
     // 1. Check initial deep link on cold start
     try {
       final initialUri = await _appLinks.getInitialLink();
-      final initialCode = extractTurfCodeFromUri(initialUri);
-      if (initialCode != null) {
-        await prefs.setString(pendingQrKey, initialCode);
-        await onTurfCodeDetected(initialCode);
-      }
+      await handleIncomingUri(initialUri);
     } catch (_) {}
 
     // 2. Listen for deep links while the app is open in background/foreground
     _sub?.cancel();
     _sub = _appLinks.uriLinkStream.listen((Uri uri) async {
-      final code = extractTurfCodeFromUri(uri);
-      if (code != null) {
-        final p = await SharedPreferences.getInstance();
-        await p.setString(pendingQrKey, code);
-        await onTurfCodeDetected(code);
-      }
+      await handleIncomingUri(uri);
     }, onError: (_) {});
 
-    // 3. First-launch deferred deep-link check (clipboard token from /t/{code} landing page)
+    // 3. First-launch deferred deep-link check (clipboard token from /partner/download-app or /t/{code})
     final alreadyCheckedFirstLaunch = prefs.getBool(firstLaunchCheckedKey) ?? false;
     if (!alreadyCheckedFirstLaunch) {
       await prefs.setBool(firstLaunchCheckedKey, true);
       if (!kIsWeb && prefs.getString(pendingQrKey) == null) {
         try {
           final clipData = await Clipboard.getData(Clipboard.kTextPlain);
-          final clipCode = extractTurfCodeFromRawString(clipData?.text);
+          final rawClip = clipData?.text;
+          final handoverCode = extractHandoverCodeFromRawString(rawClip);
+          if (handoverCode != null && onAuthHandoverDetected != null) {
+            await Clipboard.setData(const ClipboardData(text: ''));
+            final payload = await exchangeHandoverCode(handoverCode);
+            if (payload != null) {
+              await onAuthHandoverDetected(payload);
+              return;
+            }
+          }
+          final clipCode = extractTurfCodeFromRawString(rawClip);
           if (clipCode != null) {
             await prefs.setString(pendingQrKey, clipCode);
-            // Clear the token from clipboard so it isn't reused
             await Clipboard.setData(const ClipboardData(text: ''));
             await onTurfCodeDetected(clipCode);
           }

@@ -74,6 +74,10 @@
 		<string>We need your location to show and search turf grounds near your current city.</string>
 		<key>NSLocationAlwaysUsageDescription</key>
 		<string>We need your location to show and search turf grounds near your current city.</string>
+		<key>NSCameraUsageDescription</key>
+		<string>We use your camera so turf owners can capture and upload venue photos during turf onboarding.</string>
+		<key>NSPhotoLibraryUsageDescription</key>
+		<string>We use your photo library so turf owners can select and upload venue photos for their listing.</string>
 		<key>FlutterDeepLinkingEnabled</key>
 		<false/>
 		<key>CFBundleURLTypes</key>

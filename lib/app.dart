@@ -27,6 +27,7 @@ class _MyAppState extends State<MyApp> {
   String? _userMobile;
   String? _pendingTurfCode;
   Turf? _pendingTurf;
+  bool _openOnboardingOnStart = false;
 
   @override
   void initState() {
@@ -42,7 +43,25 @@ class _MyAppState extends State<MyApp> {
 
     // 2. Unlock UI and initialize deep links concurrently
     await _checkLoginStatus();
-    await DeepLinkService.initialize(onTurfCodeDetected: _handleTurfQrCode);
+    await DeepLinkService.initialize(
+      onTurfCodeDetected: _handleTurfQrCode,
+      onAuthHandoverDetected: _handleAuthHandover,
+      onOpenOnboardingDetected: () {
+        if (mounted) {
+          setState(() => _openOnboardingOnStart = true);
+        }
+      },
+    );
+  }
+
+  Future<void> _handleAuthHandover(Map<String, dynamic> payload) async {
+    final token = payload['access_token']?.toString();
+    final user = payload['user'] is Map<String, dynamic>
+        ? payload['user'] as Map<String, dynamic>
+        : (payload['user'] is Map ? Map<String, dynamic>.from(payload['user'] as Map) : null);
+    if (token != null && token.isNotEmpty && user != null) {
+      _onLoginSuccess(token, user, openOnboarding: true);
+    }
   }
 
   Future<void> _handleTurfQrCode(String code) async {
@@ -142,6 +161,9 @@ class _MyAppState extends State<MyApp> {
             final manageable = List<dynamic>.from(user['manageable_turf_ids'] as List).map((t) => t.toString()).toList();
             await prefs.setStringList('manageable_turf_ids', manageable);
           }
+          if (user['partner_summary'] is Map) {
+            await prefs.setString('partner_summary_json', jsonEncode(user['partner_summary']));
+          }
         }
       }
 
@@ -168,7 +190,7 @@ class _MyAppState extends State<MyApp> {
     }
   }
 
-  void _onLoginSuccess(String token, Map<String, dynamic> user) async {
+  void _onLoginSuccess(String token, Map<String, dynamic> user, {bool openOnboarding = false}) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('access_token', token);
     await prefs.setString('user_name', user['name'] ?? '');
@@ -178,12 +200,20 @@ class _MyAppState extends State<MyApp> {
     await prefs.setStringList('user_roles', roles);
     final manageable = List<dynamic>.from(user['manageable_turf_ids'] ?? []).map((t) => t.toString()).toList();
     await prefs.setStringList('manageable_turf_ids', manageable);
+    if (user['partner_summary'] is Map) {
+      await prefs.setString('partner_summary_json', jsonEncode(user['partner_summary']));
+    } else {
+      await prefs.remove('partner_summary_json');
+    }
 
     setState(() {
       _token = token;
       _userName = user['name'];
       _userEmail = user['email'];
       _userMobile = user['mobile'];
+      if (openOnboarding) {
+        _openOnboardingOnStart = true;
+      }
     });
 
     _registerDeviceToken(token);
@@ -383,6 +413,12 @@ class _MyAppState extends State<MyApp> {
               token: _token!,
               onLogout: () => _onLogout(isUnauthorized: false),
               onProfileUpdated: _onProfileUpdated,
+              initialOpenOnboarding: _openOnboardingOnStart,
+              onConsumedInitialOnboarding: () {
+                if (mounted) {
+                  setState(() => _openOnboardingOnStart = false);
+                }
+              },
             )
           : AuthScreen(
               onLoginSuccess: _onLoginSuccess,

@@ -7,7 +7,18 @@ import '../core/api_client.dart';
 import '../core/snackbar_helper.dart';
 import '../models/turf.dart';
 
-enum AuthState { login, regMobile, regOtp, regProfile, regPassword, forgotRequest, forgotVerify, forgotReset }
+enum AuthState {
+  login,
+  loginOtpMobile,
+  loginOtpVerify,
+  regMobile,
+  regOtp,
+  regProfile,
+  regPassword,
+  forgotRequest,
+  forgotVerify,
+  forgotReset,
+}
 
 class AuthScreen extends StatefulWidget {
   final Function(String, Map<String, dynamic>) onLoginSuccess;
@@ -49,6 +60,8 @@ class _AuthScreenState extends State<AuthScreen> {
 
   // Form Keys
   final _loginFormKey = GlobalKey<FormState>();
+  final _loginOtpMobileFormKey = GlobalKey<FormState>();
+  final _loginOtpVerifyFormKey = GlobalKey<FormState>();
   final _regMobileFormKey = GlobalKey<FormState>();
   final _regOtpFormKey = GlobalKey<FormState>();
   final _regProfileFormKey = GlobalKey<FormState>();
@@ -60,7 +73,10 @@ class _AuthScreenState extends State<AuthScreen> {
   // Text Controllers
   final _loginInputController = TextEditingController(); // Mobile or Email
   final _loginPasswordController = TextEditingController();
+  final _loginOtpMobileController = TextEditingController();
+  final _loginOtpCodeController = TextEditingController();
 
+  String _regAccountType = 'customer'; // 'customer' | 'owner'
   final _regNameController = TextEditingController();
   final _regEmailController = TextEditingController();
   final _regMobileController = TextEditingController();
@@ -110,6 +126,63 @@ class _AuthScreenState extends State<AuthScreen> {
         }
       } else {
         _showError(data['message'] ?? 'Login failed. Please check credentials.');
+      }
+    } catch (e) {
+      _showError('Network error. Please try again.');
+    } finally {
+      setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _handleSendLoginOtp() async {
+    if (!_loginOtpMobileFormKey.currentState!.validate()) return;
+
+    setState(() => _isLoading = true);
+    try {
+      final response = await ApiClient.post(
+        Uri.parse('${ApiClient.baseUrl}/send-whatsapp-otp'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'mobile': _loginOtpMobileController.text.trim(),
+          'purpose': 'login',
+        }),
+      );
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200) {
+        _loginOtpCodeController.clear();
+        _showSuccess('WhatsApp OTP sent to +91 ${_loginOtpMobileController.text.trim()}.');
+        setState(() => _state = AuthState.loginOtpVerify);
+      } else {
+        _showError(data['message'] ?? 'Could not send login OTP.');
+      }
+    } catch (e) {
+      _showError('Network error. Please try again.');
+    } finally {
+      setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _handleVerifyLoginOtp() async {
+    if (!_loginOtpVerifyFormKey.currentState!.validate()) return;
+
+    setState(() => _isLoading = true);
+    try {
+      final response = await ApiClient.post(
+        Uri.parse('${ApiClient.baseUrl}/login-whatsapp-otp'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'mobile': _loginOtpMobileController.text.trim(),
+          'otp': _loginOtpCodeController.text.trim(),
+        }),
+      );
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200) {
+        final token = data['access_token'];
+        final user = data['user'] as Map<String, dynamic>;
+        widget.onLoginSuccess(token, user);
+        _showSuccess('Welcome, ${user['name']}!');
+      } else {
+        _showError(data['message'] ?? 'Invalid or expired OTP.');
       }
     } catch (e) {
       _showError('Network error. Please try again.');
@@ -203,6 +276,7 @@ class _AuthScreenState extends State<AuthScreen> {
           'mobile': _regMobileController.text.trim(),
           'password': _regPasswordController.text,
           'password_confirmation': _regConfirmPasswordController.text,
+          'account_type': _regAccountType,
         }),
       );
 
@@ -406,6 +480,8 @@ class _AuthScreenState extends State<AuthScreen> {
                 ],
                 const SizedBox(height: 28),
                 if (_state == AuthState.login) _buildLoginForm(theme, isDark),
+                if (_state == AuthState.loginOtpMobile) _buildLoginOtpMobileForm(theme, isDark),
+                if (_state == AuthState.loginOtpVerify) _buildLoginOtpVerifyForm(theme, isDark),
                 if (_state == AuthState.regMobile) _buildRegMobileForm(theme, isDark),
                 if (_state == AuthState.regOtp) _buildRegOtpForm(theme, isDark),
                 if (_state == AuthState.regProfile) _buildRegProfileForm(theme, isDark),
@@ -488,6 +564,27 @@ class _AuthScreenState extends State<AuthScreen> {
                   )
                 : const Text('Log In', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
           ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _isLoading
+                ? null
+                : () {
+                    final current = _loginInputController.text.trim();
+                    if (RegExp(r'^\d{10}$').hasMatch(current)) {
+                      _loginOtpMobileController.text = current;
+                    }
+                    setState(() => _state = AuthState.loginOtpMobile);
+                  },
+            icon: const Icon(Icons.chat_bubble_outline, size: 18),
+            label: const Text(
+              'Log In with WhatsApp OTP (No Password)',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+            ),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
           const SizedBox(height: 24),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -501,6 +598,141 @@ class _AuthScreenState extends State<AuthScreen> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          Center(
+            child: GestureDetector(
+              onTap: () => setState(() {
+                _regAccountType = 'owner';
+                _state = AuthState.regMobile;
+              }),
+              child: Text(
+                '🏟️ Own a Sports Turf? Register as Turf Partner →',
+                style: TextStyle(
+                  color: theme.colorScheme.primary,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLoginOtpMobileForm(ThemeData theme, bool isDark) {
+    return Form(
+      key: _loginOtpMobileFormKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Sign In via WhatsApp OTP',
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Enter your registered 10-digit WhatsApp mobile number — no password needed',
+            style: TextStyle(color: isDark ? Colors.grey[400] : Colors.grey[600], fontSize: 13),
+          ),
+          const SizedBox(height: 20),
+          TextFormField(
+            controller: _loginOtpMobileController,
+            keyboardType: TextInputType.phone,
+            maxLength: 10,
+            decoration: const InputDecoration(
+              counterText: '',
+              labelText: 'WhatsApp Mobile Number',
+              prefixIcon: Icon(Icons.phone_android),
+              prefixText: '+91 ',
+              border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
+            ),
+            validator: (value) => value == null || value.trim().length < 10
+                ? 'Enter your 10-digit registered mobile number'
+                : null,
+          ),
+          const SizedBox(height: 20),
+          ElevatedButton.icon(
+            onPressed: _isLoading ? null : _handleSendLoginOtp,
+            icon: const Icon(Icons.chat_outlined, size: 20),
+            label: Text(
+              _isLoading ? 'Sending OTP...' : 'Send 6-Digit WhatsApp OTP',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: theme.colorScheme.primary,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          const SizedBox(height: 16),
+          TextButton.icon(
+            onPressed: () => setState(() => _state = AuthState.login),
+            icon: const Icon(Icons.arrow_back),
+            label: const Text('Use Password Instead'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLoginOtpVerifyForm(ThemeData theme, bool isDark) {
+    return Form(
+      key: _loginOtpVerifyFormKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Enter WhatsApp OTP',
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Sent to +91 ${_loginOtpMobileController.text.trim()}',
+            style: TextStyle(color: isDark ? Colors.grey[400] : Colors.grey[600], fontSize: 13),
+          ),
+          const SizedBox(height: 20),
+          TextFormField(
+            controller: _loginOtpCodeController,
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, letterSpacing: 8.0),
+            decoration: const InputDecoration(
+              counterText: '',
+              labelText: '6-Digit OTP',
+              border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
+            ),
+            validator: (value) => value == null || value.trim().length != 6 ? 'Enter 6-digit OTP' : null,
+          ),
+          const SizedBox(height: 20),
+          ElevatedButton(
+            onPressed: _isLoading ? null : _handleVerifyLoginOtp,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: theme.colorScheme.primary,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            child: _isLoading
+                ? const SizedBox(
+                    height: 20,
+                    width: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2, valueColor: AlwaysStoppedAnimation(Colors.white)),
+                  )
+                : const Text('Verify & Sign In', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          ),
+          const SizedBox(height: 12),
+          TextButton(
+            onPressed: _isLoading ? null : _handleSendLoginOtp,
+            child: const Text('Resend OTP'),
+          ),
+          TextButton.icon(
+            onPressed: () => setState(() => _state = AuthState.loginOtpMobile),
+            icon: const Icon(Icons.arrow_back),
+            label: const Text('Change Mobile Number'),
           ),
         ],
       ),
@@ -547,21 +779,78 @@ class _AuthScreenState extends State<AuthScreen> {
     );
   }
 
-  // STEP 1: MOBILE NUMBER INPUT
+  // STEP 1: MOBILE NUMBER INPUT + ACCOUNT TYPE (Player vs Turf Owner)
   Widget _buildRegMobileForm(ThemeData theme, bool isDark) {
+    final isOwner = _regAccountType == 'owner';
     return Form(
       key: _regMobileFormKey,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _buildStepIndicator(1, 'Mobile Verification', theme, isDark),
-          const Text(
-            'Enter Mobile Number',
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF1E2022) : Colors.grey.shade200,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    onTap: () => setState(() => _regAccountType = 'customer'),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      decoration: BoxDecoration(
+                        color: !isOwner ? (isDark ? const Color(0xFF2B2E31) : Colors.white) : Colors.transparent,
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        '🏏 Player',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                          color: !isOwner ? theme.colorScheme.primary : Colors.grey,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: GestureDetector(
+                    onTap: () => setState(() => _regAccountType = 'owner'),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      decoration: BoxDecoration(
+                        color: isOwner ? (isDark ? const Color(0xFF2B2E31) : Colors.white) : Colors.transparent,
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        '🏟️ Turf Owner',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                          color: isOwner ? theme.colorScheme.primary : Colors.grey,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            isOwner ? 'Register as Turf Partner' : 'Enter Mobile Number',
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 4),
           Text(
-            'We will send a 6-digit verification code via WhatsApp',
+            isOwner
+                ? '30-Day Free Trial (0% Commission) · Verify your WhatsApp number to begin'
+                : 'We will send a 6-digit verification code via WhatsApp',
             style: TextStyle(color: isDark ? Colors.grey[400] : Colors.grey[600], fontSize: 13),
           ),
           const SizedBox(height: 20),
@@ -713,12 +1002,15 @@ class _AuthScreenState extends State<AuthScreen> {
           TextFormField(
             controller: _regEmailController,
             keyboardType: TextInputType.emailAddress,
-            decoration: const InputDecoration(
-              labelText: 'Email Address',
-              prefixIcon: Icon(Icons.email_outlined),
-              border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
+            decoration: InputDecoration(
+              labelText: _regAccountType == 'owner' ? 'Email Address (Optional)' : 'Email Address',
+              prefixIcon: const Icon(Icons.email_outlined),
+              border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
             ),
-            validator: (value) => value == null || value.trim().isEmpty ? 'Please enter your email' : null,
+            validator: (value) {
+              if (_regAccountType == 'owner') return null;
+              return value == null || value.trim().isEmpty ? 'Please enter your email' : null;
+            },
           ),
           const SizedBox(height: 24),
           ElevatedButton(

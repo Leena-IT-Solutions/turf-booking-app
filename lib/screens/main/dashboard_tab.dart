@@ -12,6 +12,7 @@ class DashboardTab extends StatelessWidget {
   final Future<void> Function() onRefresh;
   final ValueChanged<int?> onTurfFilterChanged;
   final ValueChanged<DateTime> onViewBookingsForDate;
+  final VoidCallback? onOpenPartnerOnboarding;
 
   const DashboardTab({
     super.key,
@@ -22,6 +23,7 @@ class DashboardTab extends StatelessWidget {
     required this.onRefresh,
     required this.onTurfFilterChanged,
     required this.onViewBookingsForDate,
+    this.onOpenPartnerOnboarding,
   });
 
   Widget _buildStatCard({
@@ -120,6 +122,57 @@ class DashboardTab extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (turfsList.isEmpty && onOpenPartnerOnboarding != null) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF065F46), Color(0xFF10B981)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'No Turf Onboarded Yet',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Onboard your sports turf in 2 minutes to start accepting bookings and tracking revenue here.',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.9),
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    ElevatedButton.icon(
+                      onPressed: onOpenPartnerOnboarding,
+                      icon: const Icon(Icons.add_business_rounded, size: 18),
+                      label: const Text(
+                        'Onboard Your Turf →',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: const Color(0xFF065F46),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+
             // Turf selector dropdown
             if (turfsList.isNotEmpty) ...[
               Card(

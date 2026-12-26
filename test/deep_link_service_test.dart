@@ -28,4 +28,17 @@ void main() {
       expect(DeepLinkService.extractTurfCodeFromRawString('hello world'), isNull);
     });
   });
+
+  group('DeepLinkService Partner Onboarding & Handover Extraction', () {
+    test('extracts handover code from turfbooking://onboard?handover=...', () {
+      final uri = Uri.parse('turfbooking://onboard?handover=AbCdEf1234567890XyZ');
+      expect(DeepLinkService.extractHandoverCodeFromUri(uri), 'AbCdEf1234567890XyZ');
+      expect(DeepLinkService.isPartnerOnboardUri(uri), isTrue);
+    });
+
+    test('extracts handover code from deferred clipboard token TURFBOOKING_AUTH:{code}', () {
+      const clip = 'TURFBOOKING_AUTH:HandoverToken9988776655';
+      expect(DeepLinkService.extractHandoverCodeFromRawString(clip), 'HandoverToken9988776655');
+    });
+  });
 }

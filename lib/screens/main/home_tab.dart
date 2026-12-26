@@ -25,6 +25,9 @@ class HomeTab extends StatelessWidget {
   final Future<void> Function() onRefreshTurfs;
   final void Function(Turf turf) onOpenTurfDetail;
   final ValueChanged<String>? onSliderTap;
+  final bool isTurfOwner;
+  final Map<String, dynamic>? partnerSummary;
+  final VoidCallback? onOpenPartnerOnboarding;
 
   const HomeTab({
     super.key,
@@ -45,7 +48,233 @@ class HomeTab extends StatelessWidget {
     required this.onRefreshTurfs,
     required this.onOpenTurfDetail,
     this.onSliderTap,
+    this.isTurfOwner = false,
+    this.partnerSummary,
+    this.onOpenPartnerOnboarding,
   });
+
+  Widget _buildPartnerOnboardingCard(BuildContext context) {
+    final showPartnerCard =
+        (isTurfOwner || partnerSummary?['is_partner'] == true) && onOpenPartnerOnboarding != null;
+    if (!showPartnerCard) return const SizedBox.shrink();
+
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final turfsCount = (partnerSummary?['turfs_count'] as num?)?.toInt() ?? 0;
+    final approvedCount = (partnerSummary?['approved_count'] as num?)?.toInt() ?? 0;
+    final pendingCount = (partnerSummary?['pending_count'] as num?)?.toInt() ?? 0;
+    final needsOnboarding =
+        partnerSummary == null ? true : (partnerSummary!['needs_onboarding'] == true);
+    final primaryTurf = partnerSummary?['primary_turf'] is Map
+        ? Map<String, dynamic>.from(partnerSummary!['primary_turf'] as Map)
+        : null;
+
+    if (turfsCount == 0) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 20),
+        child: InkWell(
+          onTap: onOpenPartnerOnboarding,
+          borderRadius: BorderRadius.circular(20),
+          child: Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF065F46), Color(0xFF10B981)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF10B981).withValues(alpha: 0.25),
+                  blurRadius: 14,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: const Text(
+                        'TURF OWNER · 0% COMMISSION TRIAL',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.7,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    const Icon(Icons.stadium_rounded, color: Colors.white, size: 22),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'Onboard Your Turf Now',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 19,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Pin GPS location, upload turf photos & set hourly slot pricing in 2 minutes.',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.92),
+                    fontSize: 12.5,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.rocket_launch_rounded, size: 17, color: Color(0xFF065F46)),
+                      SizedBox(width: 8),
+                      Text(
+                        'Onboard Turf →',
+                        style: TextStyle(
+                          color: Color(0xFF065F46),
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (needsOnboarding && primaryTurf != null) {
+      final pct = (primaryTurf['percentage'] as num?)?.toInt() ?? 0;
+      final tName = (primaryTurf['name'] ?? 'Your Turf').toString();
+
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 20),
+        child: InkWell(
+          onTap: onOpenPartnerOnboarding,
+          borderRadius: BorderRadius.circular(18),
+          child: Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF1E2022) : Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: Colors.orange.withValues(alpha: 0.55), width: 1.5),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'SETUP INCOMPLETE · $pct%',
+                        style: TextStyle(
+                          color: Colors.orange[800],
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    Icon(Icons.arrow_forward_rounded, size: 18, color: theme.colorScheme.primary),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Complete Turf Onboarding: $tName',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5),
+                ),
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: (pct / 100.0).clamp(0.05, 1.0),
+                    minHeight: 6,
+                    backgroundColor: isDark ? Colors.grey[800] : Colors.grey[200],
+                    valueColor: const AlwaysStoppedAnimation<Color>(Colors.orange),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Tap to finish setup & submit for verification →',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: theme.colorScheme.primary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: InkWell(
+        onTap: onOpenPartnerOnboarding,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.primary.withValues(alpha: 0.09),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: theme.colorScheme.primary.withValues(alpha: 0.28)),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.add_business_rounded, color: theme.colorScheme.primary, size: 22),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      approvedCount > 0
+                          ? '$approvedCount Partner Turf(s) Live'
+                          : '$pendingCount Turf(s) Under Verification',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                    ),
+                    Text(
+                      'Tap to manage pricing, photos, or onboard another turf',
+                      style: TextStyle(fontSize: 11.5, color: Colors.grey[600]),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, color: theme.colorScheme.primary),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _buildSliderWidget(BuildContext context) {
     final theme = Theme.of(context);
@@ -393,13 +622,14 @@ class HomeTab extends StatelessWidget {
                     ? 3
                     : (filteredTurfs.isEmpty ? 3 : filteredTurfs.length + 2),
                 itemBuilder: (context, index) {
-                  // Index 0: Image Slider
+                  // Index 0: Partner Onboarding Banner (for Turf Owners) + Image Slider
                   if (index == 0) {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        _buildPartnerOnboardingCard(context),
                         _buildSliderWidget(context),
-                        const SizedBox(height: 24),
+                        if (sliderLoading || sliderImages.isNotEmpty) const SizedBox(height: 24),
                       ],
                     );
                   }

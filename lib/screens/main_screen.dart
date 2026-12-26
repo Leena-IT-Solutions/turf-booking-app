@@ -24,6 +24,7 @@ import 'main/home_tab.dart';
 import 'main/profile_tab.dart';
 import 'main/support_tab.dart';
 import 'map_picker_screen.dart';
+import 'partner/partner_turfs_screen.dart';
 import 'turf_detail_screen.dart';
 import '../core/profile_service.dart';
 import '../widgets/change_password_bottom_sheet.dart';
@@ -38,6 +39,8 @@ class MainScreen extends StatefulWidget {
   final String token;
   final VoidCallback onLogout;
   final Function(String, String, String) onProfileUpdated;
+  final bool initialOpenOnboarding;
+  final VoidCallback? onConsumedInitialOnboarding;
 
   const MainScreen({
     super.key,
@@ -47,6 +50,8 @@ class MainScreen extends StatefulWidget {
     required this.token,
     required this.onLogout,
     required this.onProfileUpdated,
+    this.initialOpenOnboarding = false,
+    this.onConsumedInitialOnboarding,
   });
 
   @override
@@ -54,11 +59,22 @@ class MainScreen extends StatefulWidget {
 }
 
 class _MainScreenState extends State<MainScreen> {
-  int _currentIndex = 0; // 0: Home, 1: Bookings, 2: Support, 3: Profile
+  int _currentIndex = 0; // 0: Home, 1: Bookings, 2: Support, 3: Profile, 4: Client Bookings, 5: Dashboard, 6: Partner Turfs / Onboarding
   bool _profileLoading = false;
   bool _promoNotificationsEnabled = true;
   List<String> _userRoles = [];
   List<String> _manageableTurfIds = [];
+  Map<String, dynamic>? _partnerSummary;
+  bool _autoOpenWizardNext = false;
+
+  bool get _isTurfPartner =>
+      (_partnerSummary?['is_partner'] == true) ||
+      _userRoles.any((r) =>
+          r == 'turf-admin' ||
+          r == 'manager' ||
+          r == 'turf-manager' ||
+          r == 'saas-admin' ||
+          r == 'admin');
 
   Future<void> _loadUserRoles() async {
     final prefs = await SharedPreferences.getInstance();
@@ -66,13 +82,26 @@ class _MainScreenState extends State<MainScreen> {
       final roles = prefs.getStringList('user_roles') ?? [];
       final manageableTurfs = prefs.getStringList('manageable_turf_ids') ?? [];
       final promoPref = prefs.getBool('promo_notifications_enabled') ?? true;
+      Map<String, dynamic>? cachedSummary;
+      final rawSummary = prefs.getString('partner_summary_json');
+      if (rawSummary != null && rawSummary.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(rawSummary);
+          if (decoded is Map) {
+            cachedSummary = Map<String, dynamic>.from(decoded);
+          }
+        } catch (_) {}
+      }
       setState(() {
         _userRoles = roles;
         _manageableTurfIds = manageableTurfs;
         _promoNotificationsEnabled = promoPref;
+        if (cachedSummary != null) {
+          _partnerSummary = cachedSummary;
+        }
       });
       final isManagerOrAdmin = roles.any((r) =>
-          r == 'turf-admin' || r == 'turf-manager' || r == 'saas-admin' || r == 'admin');
+          r == 'turf-admin' || r == 'manager' || r == 'turf-manager' || r == 'saas-admin' || r == 'admin');
       if (isManagerOrAdmin) {
         _fetchDashboardStats();
       }
@@ -117,14 +146,21 @@ class _MainScreenState extends State<MainScreen> {
             await prefs.setStringList('manageable_turf_ids', updatedTurfIds);
           }
 
+          Map<String, dynamic>? updatedSummary = _partnerSummary;
+          if (data['partner_summary'] is Map) {
+            updatedSummary = Map<String, dynamic>.from(data['partner_summary'] as Map);
+            await prefs.setString('partner_summary_json', jsonEncode(updatedSummary));
+          }
+
           if (mounted) {
             setState(() {
               _userRoles = updatedRoles;
               _manageableTurfIds = updatedTurfIds;
               _promoNotificationsEnabled = updatedPromo;
+              _partnerSummary = updatedSummary;
             });
             final isManagerOrAdmin = updatedRoles.any((r) =>
-                r == 'turf-admin' || r == 'turf-manager' || r == 'saas-admin' || r == 'admin');
+                r == 'turf-admin' || r == 'manager' || r == 'turf-manager' || r == 'saas-admin' || r == 'admin');
             if (isManagerOrAdmin && _dashboardStats == null) {
               _fetchDashboardStats();
             }
@@ -133,6 +169,80 @@ class _MainScreenState extends State<MainScreen> {
       }
     } catch (_) {
       // Ignore background sync errors when offline
+    }
+  }
+
+  void _openPartnerOnboarding({bool autoStartIfEmpty = false}) {
+    setState(() {
+      _autoOpenWizardNext = autoStartIfEmpty;
+      _currentIndex = 6;
+    });
+  }
+
+  Future<void> _claimPartnerRoleFromDrawer() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text('List Your Sports Turf', style: TextStyle(fontWeight: FontWeight.bold)),
+        content: const Text(
+          'Activate your Turf Partner account with a 30-Day Free Trial (0% Commission) and start onboarding your turf right inside the app?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF10B981),
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Activate & Onboard'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _profileLoading = true);
+    try {
+      final response = await ApiClient.post(
+        Uri.parse('${ApiClient.baseUrl}/partner/claim'),
+        headers: ApiClient.authHeaders(widget.token),
+      );
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200 && data is Map<String, dynamic>) {
+        final user = data['user'] is Map ? Map<String, dynamic>.from(data['user'] as Map) : null;
+        if (user != null) {
+          final prefs = await SharedPreferences.getInstance();
+          final roles = List<String>.from(user['roles'] ?? []);
+          await prefs.setStringList('user_roles', roles);
+          Map<String, dynamic>? summary;
+          if (user['partner_summary'] is Map) {
+            summary = Map<String, dynamic>.from(user['partner_summary'] as Map);
+            await prefs.setString('partner_summary_json', jsonEncode(summary));
+          }
+          if (mounted) {
+            setState(() {
+              _userRoles = roles;
+              _partnerSummary = summary;
+            });
+          }
+        }
+        if (mounted) {
+          _showSuccess(data['message']?.toString() ?? 'Turf Partner account activated!');
+          _openPartnerOnboarding(autoStartIfEmpty: true);
+        }
+      } else {
+        _showError(data['message']?.toString() ?? 'Could not activate partner role.');
+      }
+    } catch (_) {
+      _showError('Network error while activating partner account.');
+    } finally {
+      if (mounted) setState(() => _profileLoading = false);
     }
   }
 
@@ -409,6 +519,15 @@ class _MainScreenState extends State<MainScreen> {
     _fetchBookings();
     _fetchClientBookings();
 
+    if (widget.initialOpenOnboarding) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          widget.onConsumedInitialOnboarding?.call();
+          _openPartnerOnboarding(autoStartIfEmpty: true);
+        }
+      });
+    }
+
     NotificationService.onNavigateToBooking = (bookingId) {
       if (mounted) {
         setState(() {
@@ -420,6 +539,19 @@ class _MainScreenState extends State<MainScreen> {
     };
 
     NotificationService.registerTapHandler(_handleNotificationRoute);
+  }
+
+  @override
+  void didUpdateWidget(covariant MainScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialOpenOnboarding && !oldWidget.initialOpenOnboarding) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          widget.onConsumedInitialOnboarding?.call();
+          _openPartnerOnboarding(autoStartIfEmpty: true);
+        }
+      });
+    }
   }
 
   void _handleNotificationRoute(NotificationRoute route) {
@@ -1558,6 +1690,15 @@ class _MainScreenState extends State<MainScreen> {
       return;
     }
 
+    if (cleanRoute == 'onboard' || cleanRoute == 'onboard-turf' || cleanRoute == 'partner-onboard') {
+      if (_isTurfPartner) {
+        _openPartnerOnboarding(autoStartIfEmpty: true);
+      } else {
+        await _claimPartnerRoleFromDrawer();
+      }
+      return;
+    }
+
     if (cleanRoute == 'dashboard' || cleanRoute == 'admin-dashboard' || cleanRoute == 'turf-dashboard') {
       final isManagerOrAdmin = _userRoles.any((r) =>
           r == 'turf-admin' || r == 'turf-manager' || r == 'manager' || r == 'saas-admin' || r == 'admin');
@@ -1618,6 +1759,7 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   Widget _buildHomeTab() {
+    final zeroTurfs = ((_partnerSummary?['turfs_count'] as num?)?.toInt() ?? _manageableTurfIds.length) == 0;
     return HomeTab(
       userName: widget.userName,
       sliderLoading: _sliderLoading,
@@ -1636,6 +1778,9 @@ class _MainScreenState extends State<MainScreen> {
       onRefreshTurfs: _fetchTurfs,
       onOpenTurfDetail: _openTurfDetail,
       onSliderTap: _handleSliderTap,
+      isTurfOwner: _isTurfPartner,
+      partnerSummary: _partnerSummary,
+      onOpenPartnerOnboarding: () => _openPartnerOnboarding(autoStartIfEmpty: zeroTurfs),
     );
   }
 
@@ -1740,6 +1885,27 @@ class _MainScreenState extends State<MainScreen> {
             });
             _fetchClientBookings();
           },
+          onOpenPartnerOnboarding: () => _openPartnerOnboarding(autoStartIfEmpty: true),
+        );
+      case 6:
+        final shouldAutoOpen = _autoOpenWizardNext;
+        _autoOpenWizardNext = false;
+        return PartnerTurfsScreen(
+          token: widget.token,
+          autoOpenWizardIfEmpty: shouldAutoOpen,
+          onPartnerSummaryUpdated: (summary, ids) async {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString('partner_summary_json', jsonEncode(summary));
+            await prefs.setStringList('manageable_turf_ids', ids);
+            if (mounted) {
+              setState(() {
+                _partnerSummary = summary;
+                _manageableTurfIds = ids;
+              });
+            }
+            _fetchDashboardStats();
+            _fetchTurfs();
+          },
         );
       default:
         return _buildHomeTab();
@@ -1760,6 +1926,8 @@ class _MainScreenState extends State<MainScreen> {
         return 'Client Bookings';
       case 5:
         return 'Turf Admin Dashboard';
+      case 6:
+        return 'Onboard & Manage Turfs';
       default:
         return 'Turf Booking';
     }
@@ -1849,9 +2017,54 @@ class _MainScreenState extends State<MainScreen> {
                       setState(() => _currentIndex = 3);
                     },
                   ),
-                  if (_userRoles.any((r) => r == 'turf-admin' || r == 'manager')) ...[
+                  if (_isTurfPartner) ...[
                     const Divider(height: 1),
-                    if (_userRoles.any((r) => r == 'turf-admin'))
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                      child: Text(
+                        'TURF PARTNER',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 1.0,
+                          color: Colors.grey[500],
+                        ),
+                      ),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.add_business_rounded),
+                      title: Text(
+                        ((_partnerSummary?['turfs_count'] as num?)?.toInt() ?? 0) == 0
+                            ? 'Onboard Your Turf'
+                            : 'Onboard / My Turfs',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      trailing: (_partnerSummary == null || _partnerSummary?['needs_onboarding'] == true)
+                          ? Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: Colors.orange.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                'SETUP',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.orange[800],
+                                ),
+                              ),
+                            )
+                          : null,
+                      selected: _currentIndex == 6,
+                      onTap: () {
+                        Navigator.pop(context);
+                        final zeroTurfs =
+                            ((_partnerSummary?['turfs_count'] as num?)?.toInt() ?? _manageableTurfIds.length) == 0;
+                        _openPartnerOnboarding(autoStartIfEmpty: zeroTurfs);
+                      },
+                    ),
+                    if (_userRoles.any((r) => r == 'turf-admin' || r == 'saas-admin' || r == 'admin'))
                       ListTile(
                         leading: const Icon(Icons.dashboard_outlined),
                         title: const Text('Dashboard'),
@@ -1861,16 +2074,32 @@ class _MainScreenState extends State<MainScreen> {
                           setState(() => _currentIndex = 5);
                         },
                       ),
-                    if (_userRoles.any((r) => r == 'turf-admin' || r == 'manager'))
-                      ListTile(
-                        leading: const Icon(Icons.calendar_today_outlined),
-                        title: const Text('Client Booking'),
-                        selected: _currentIndex == 4,
-                        onTap: () {
-                          Navigator.pop(context);
-                          setState(() => _currentIndex = 4);
-                        },
+                    ListTile(
+                      leading: const Icon(Icons.calendar_today_outlined),
+                      title: const Text('Client Booking'),
+                      selected: _currentIndex == 4,
+                      onTap: () {
+                        Navigator.pop(context);
+                        setState(() => _currentIndex = 4);
+                      },
+                    ),
+                  ] else ...[
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: Icon(Icons.stadium_outlined, color: theme.colorScheme.primary),
+                      title: const Text(
+                        'List Your Turf (Partner)',
+                        style: TextStyle(fontWeight: FontWeight.w600),
                       ),
+                      subtitle: const Text(
+                        '30-Day Free Trial · 0% Commission',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
+                      onTap: () {
+                        Navigator.pop(context);
+                        _claimPartnerRoleFromDrawer();
+                      },
+                    ),
                   ],
                 ],
               ),
